@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Information geometry: Fisher information, natural gradient, geodesics on statistical manifolds"
 license = "MIT"
+repository = "https://github.com/SuperInstance/lau-information-geometry"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
