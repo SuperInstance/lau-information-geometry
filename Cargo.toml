@@ -1,8 +1,9 @@
 [package]
 name = "lau-information-geometry"
-version = "0.1.0"
+version = "0.2.0"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/", ".github/"]
 edition = "2021"
-description = "Information geometry: Fisher information, natural gradient, geodesics on statistical manifolds"
+description = "Fisher information, natural gradient and exponential families; geodesics and Fisher-Rao distance for the 1-D normal family only"
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-information-geometry"
 
