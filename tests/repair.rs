@@ -15,7 +15,9 @@ fn normal_metric(t: &[f64]) -> [[f64; 2]; 2] {
 fn christoffel_symbols_match_finite_differences() {
     for sigma in [0.3, 1.0, 2.5] {
         let s = StatisticalManifold::from_normal(&NormalDistribution::new(0.0, sigma));
-        let g = s.christoffel_symbols()/*U*/.unwrap();
+        let g = s
+            .christoffel_symbols() /*U*/
+            .unwrap();
         let h = 1e-6;
         let d = |a: usize, b: usize, c: usize| {
             let mut p = [0.0, sigma];
@@ -39,9 +41,14 @@ fn christoffel_symbols_match_finite_differences() {
 #[test]
 fn geodesic_is_a_half_circle() {
     // Start (0,1) moving in mu: x^2 + s^2 = 1.
-    let path = sm().geodesic(&[0.0, 1.0], &[1.0, 0.0], 50)/*U*/.unwrap();
+    let path = sm()
+        .geodesic(&[0.0, 1.0], &[1.0, 0.0], 50) /*U*/
+        .unwrap();
     for p in &path {
-        assert!((p[0] * p[0] / 2.0 + p[1] * p[1] - 1.0).abs() < 1e-9, "{p:?}");
+        assert!(
+            (p[0] * p[0] / 2.0 + p[1] * p[1] - 1.0).abs() < 1e-9,
+            "{p:?}"
+        );
     }
     assert!(path[50][1] < 1.0);
 }
@@ -57,7 +64,9 @@ fn geodesic_length_equals_fisher_rao_distance() {
     for _ in 0..200 {
         let a = [r() * 4.0 - 2.0, r() * 2.0 + 0.2];
         let v = [r() * 2.0 - 1.0, r() * 2.0 - 1.0];
-        let end = sm().exponential_map(&a, &v, 200)/*U*/.unwrap();
+        let end = sm()
+            .exponential_map(&a, &v, 200) /*U*/
+            .unwrap();
         let speed = ((v[0] * v[0] + 2.0 * v[1] * v[1]) / (a[1] * a[1])).sqrt();
         let d = fi.fisher_rao_distance(
             &NormalDistribution::new(a[0], a[1]),
@@ -80,8 +89,12 @@ fn fisher_rao_published_value() {
 #[test]
 fn parallel_transport_keeps_length_and_follows_geodesic() {
     let s = sm();
-    let path = s.geodesic(&[0.0, 1.0], &[1.0, 0.5], 400)/*U*/.unwrap();
-    let t = s.parallel_transport(&[1.0, 0.5], &path)/*U*/.unwrap();
+    let path = s
+        .geodesic(&[0.0, 1.0], &[1.0, 0.5], 400) /*U*/
+        .unwrap();
+    let t = s
+        .parallel_transport(&[1.0, 0.5], &path) /*U*/
+        .unwrap();
     let len = |p: &[f64], v: &[f64]| (v[0] * v[0] + 2.0 * v[1] * v[1]).sqrt() / p[1];
     let (a, b) = (&path[399], &path[400]);
     assert!((len(b, &t[400]) - len(&path[0], &t[0])).abs() < 1e-9);
@@ -93,7 +106,9 @@ fn parallel_transport_keeps_length_and_follows_geodesic() {
 #[test]
 fn natural_gradient_above_six_parameters() {
     let m = DenseMatrix::diagonal(&[2.0; 7]);
-    let g = NaturalGradient::new().compute(&m, &[4.0; 7])/*U*/.unwrap();
+    let g = NaturalGradient::new()
+        .compute(&m, &[4.0; 7]) /*U*/
+        .unwrap();
     assert!(g.iter().all(|v| (v - 2.0).abs() < 1e-12));
 }
 
@@ -123,5 +138,7 @@ fn impossible_input_is_reported() {
     let ng = NaturalGradient::new();
     assert!(ng.compute(&DenseMatrix::zeros(2, 2), &[1.0, 1.0]).is_err());
     assert!(DenseMatrix::zeros(2, 3).determinant().is_nan());
-    assert!(DenseMatrix::from_vec(vec![1.0, 2.0, 2.0, 4.0], 2, 2).inverse().is_none());
+    assert!(DenseMatrix::from_vec(vec![1.0, 2.0, 2.0, 4.0], 2, 2)
+        .inverse()
+        .is_none());
 }

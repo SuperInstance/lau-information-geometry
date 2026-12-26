@@ -152,9 +152,7 @@ impl DenseMatrix {
         match n {
             0 => 1.0,
             1 => self.get(0, 0),
-            2 => {
-                self.get(0, 0) * self.get(1, 1) - self.get(0, 1) * self.get(1, 0)
-            }
+            2 => self.get(0, 0) * self.get(1, 1) - self.get(0, 1) * self.get(1, 0),
             3 => {
                 let a = self.get(0, 0);
                 let b = self.get(0, 1);
@@ -400,7 +398,8 @@ impl NormalDistribution {
     /// ∂/∂μ and ∂/∂σ of log p(x|μ,σ).
     pub fn grad_log_prob(&self, x: f64) -> Vec<f64> {
         let d_mu = (x - self.mu) / (self.sigma * self.sigma);
-        let d_sigma = ((x - self.mu) * (x - self.mu)) / (self.sigma * self.sigma * self.sigma) - 1.0 / self.sigma;
+        let d_sigma = ((x - self.mu) * (x - self.mu)) / (self.sigma * self.sigma * self.sigma)
+            - 1.0 / self.sigma;
         vec![d_mu, d_sigma]
     }
 
@@ -571,7 +570,8 @@ impl ExponentialFamily for NormalNatural {
         // ∂A/∂η₁ = −η₁/(2η₂) = μ
         // ∂A/∂η₂ = η₁²/(4η₂²) − 1/(2η₂) = μ² + σ²
         let d_eta1 = -self.eta1 / (2.0 * self.eta2);
-        let d_eta2 = self.eta1 * self.eta1 / (4.0 * self.eta2 * self.eta2) - 1.0 / (2.0 * self.eta2);
+        let d_eta2 =
+            self.eta1 * self.eta1 / (4.0 * self.eta2 * self.eta2) - 1.0 / (2.0 * self.eta2);
         vec![d_eta1, d_eta2]
     }
 
@@ -581,7 +581,8 @@ impl ExponentialFamily for NormalNatural {
         // ∂²A/∂η₂² = −η₁²/(2η₂³) + 1/(2η₂²)
         let d11 = -1.0 / (2.0 * self.eta2);
         let d12 = self.eta1 / (2.0 * self.eta2 * self.eta2);
-        let d22 = -self.eta1 * self.eta1 / (2.0 * self.eta2.powi(3)) + 1.0 / (2.0 * self.eta2 * self.eta2);
+        let d22 = -self.eta1 * self.eta1 / (2.0 * self.eta2.powi(3))
+            + 1.0 / (2.0 * self.eta2 * self.eta2);
         DenseMatrix::from_vec(vec![d11, d12, d12, d22], 2, 2)
     }
 }
@@ -767,12 +768,7 @@ impl FisherInformation {
     }
 
     /// KL(p||q) estimated from samples.
-    pub fn kl_divergence<I: ProbabilityDistribution>(
-        &self,
-        p: &I,
-        q: &I,
-        samples: &[f64],
-    ) -> f64 {
+    pub fn kl_divergence<I: ProbabilityDistribution>(&self, p: &I, q: &I, samples: &[f64]) -> f64 {
         let n = samples.len() as f64;
         let mut kl = 0.0;
         for &x in samples {
@@ -783,11 +779,7 @@ impl FisherInformation {
 
     /// KL divergence for two normals (closed form).
     /// KL(N(μ₁,σ₁²) || N(μ₂,σ₂²)) = ln(σ₂/σ₁) + (σ₁² + (μ₁−μ₂)²)/(2σ₂²) − ½
-    pub fn kl_divergence_normal(
-        &self,
-        p: &NormalDistribution,
-        q: &NormalDistribution,
-    ) -> f64 {
+    pub fn kl_divergence_normal(&self, p: &NormalDistribution, q: &NormalDistribution) -> f64 {
         if !(valid_normal(p) && valid_normal(q)) {
             return f64::NAN;
         }
@@ -987,7 +979,9 @@ impl StatisticalManifold {
 fn point(p: &[f64]) -> Result<(f64, f64), GeometryError> {
     match *p {
         [mu, sigma] if mu.is_finite() && sigma > 0.0 && sigma.is_finite() => Ok((mu, sigma)),
-        _ => Err(GeometryError("a point is (mu, sigma) with finite mu and sigma > 0")),
+        _ => Err(GeometryError(
+            "a point is (mu, sigma) with finite mu and sigma > 0",
+        )),
     }
 }
 
@@ -1200,7 +1194,14 @@ mod tests {
         for i in 0..2 {
             for j in 0..2 {
                 let expected = if i == j { 1.0 } else { 0.0 };
-                assert!(approx_eq(product.get(i, j), expected, 1e-10), "({},{}): got {}, expected {}", i, j, product.get(i, j), expected);
+                assert!(
+                    approx_eq(product.get(i, j), expected, 1e-10),
+                    "({},{}): got {}, expected {}",
+                    i,
+                    j,
+                    product.get(i, j),
+                    expected
+                );
             }
         }
     }
@@ -1353,7 +1354,7 @@ mod tests {
         let n = NormalDistribution::new(0.0, 2.0);
         let fi = n.fisher_information();
         assert!(approx_eq(fi.get(0, 0), 0.25, TOL)); // 1/4
-        assert!(approx_eq(fi.get(1, 1), 0.5, TOL));  // 2/4
+        assert!(approx_eq(fi.get(1, 1), 0.5, TOL)); // 2/4
         assert!(approx_eq(fi.get(0, 1), 0.0, TOL));
         assert!(approx_eq(fi.get(1, 0), 0.0, TOL));
     }
@@ -1392,7 +1393,11 @@ mod tests {
         let p = NormalDistribution::new(0.0, 1.0);
         let q = NormalDistribution::new(2.0, 3.0);
         let kl = fi.kl_divergence_normal(&p, &q);
-        assert!(kl >= -TOL, "KL divergence should be non-negative, got {}", kl);
+        assert!(
+            kl >= -TOL,
+            "KL divergence should be non-negative, got {}",
+            kl
+        );
     }
 
     #[test]
@@ -1423,17 +1428,24 @@ mod tests {
         let fi = FisherInformation::new();
         let p = NormalDistribution::new(0.0, 1.0);
         let q = NormalDistribution::new(0.0, 2.0);
-        let samples: Vec<f64> = (0..10000).map(|i| {
-            // Pseudo-random normal samples using Box-Muller-ish approach
-            let u1 = ((i * 12347 + 1) % 10000) as f64 / 10000.0;
-            let u2 = ((i * 56789 + 3) % 10000) as f64 / 10000.0;
-            let u1 = u1.max(1e-10);
-            (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
-        }).collect();
+        let samples: Vec<f64> = (0..10000)
+            .map(|i| {
+                // Pseudo-random normal samples using Box-Muller-ish approach
+                let u1 = ((i * 12347 + 1) % 10000) as f64 / 10000.0;
+                let u2 = ((i * 56789 + 3) % 10000) as f64 / 10000.0;
+                let u1 = u1.max(1e-10);
+                (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
+            })
+            .collect();
         let kl_emp = fi.kl_divergence(&p, &q, &samples);
         let kl_exact = fi.kl_divergence_normal(&p, &q);
         // Should be roughly close
-        assert!((kl_emp - kl_exact).abs() < 0.2, "empirical KL {} should be close to exact {}", kl_emp, kl_exact);
+        assert!(
+            (kl_emp - kl_exact).abs() < 0.2,
+            "empirical KL {} should be close to exact {}",
+            kl_emp,
+            kl_exact
+        );
     }
 
     // ─── Fisher-Rao distance tests ───────────────────────────────────────────
@@ -1454,7 +1466,10 @@ mod tests {
         let q = NormalDistribution::new(2.0, 3.0);
         let d1 = fi.fisher_rao_distance(&p, &q);
         let d2 = fi.fisher_rao_distance(&q, &p);
-        assert!(approx_eq(d1, d2, TOL), "Fisher-Rao distance should be symmetric");
+        assert!(
+            approx_eq(d1, d2, TOL),
+            "Fisher-Rao distance should be symmetric"
+        );
     }
 
     // ─── ExponentialFamily tests ─────────────────────────────────────────────
@@ -1549,7 +1564,7 @@ mod tests {
         let hess = nn.hessian_log_partition();
         // For normal in natural coords:
         // ∂²A/∂η₁² = −1/(2η₂) = σ² = 4
-        // ∂²A/∂η₁∂η₂ = η₁/(2η₂²) = μ/σ² · σ⁴/2 = ... 
+        // ∂²A/∂η₁∂η₂ = η₁/(2η₂²) = μ/σ² · σ⁴/2 = ...
         let s2 = 4.0;
         assert!(approx_eq(hess.get(0, 0), s2, TOL));
         // Verify PD
@@ -1570,7 +1585,10 @@ mod tests {
         let fisher = 1.0 / (sigma * sigma);
         let crlb = 1.0 / (n * fisher);
         let var_xbar = sigma * sigma / n;
-        assert!(approx_eq(var_xbar, crlb, TOL), "Sample mean should achieve CRLB");
+        assert!(
+            approx_eq(var_xbar, crlb, TOL),
+            "Sample mean should achieve CRLB"
+        );
     }
 
     // ─── StatisticalManifold tests ───────────────────────────────────────────
@@ -1608,7 +1626,12 @@ mod tests {
         let path = sm.geodesic(&start, &velocity, 10).unwrap();
         // μ should increase monotonically
         for i in 1..path.len() {
-            assert!(path[i][0] >= path[i-1][0] - 1e-6, "μ should increase: {} -> {}", path[i-1][0], path[i][0]);
+            assert!(
+                path[i][0] >= path[i - 1][0] - 1e-6,
+                "μ should increase: {} -> {}",
+                path[i - 1][0],
+                path[i][0]
+            );
         }
         // Final μ should be positive
         let final_mu = path.last().unwrap()[0];
@@ -1659,10 +1682,16 @@ mod tests {
             let sigma = theta[1].max(0.1);
             DenseMatrix::diagonal(&[1.0 / (sigma * sigma), 2.0 / (sigma * sigma)])
         };
-        let path = ng.natural_gradient_descent(&start, &objective, &grad, &metric, 0.1, 50).unwrap();
+        let path = ng
+            .natural_gradient_descent(&start, &objective, &grad, &metric, 0.1, 50)
+            .unwrap();
         let final_theta = path.last().unwrap();
         // Should move toward μ=0, σ=1
-        assert!(final_theta[0].abs() < 1.0, "μ should decrease, got {}", final_theta[0]);
+        assert!(
+            final_theta[0].abs() < 1.0,
+            "μ should decrease, got {}",
+            final_theta[0]
+        );
     }
 
     #[test]
@@ -1674,7 +1703,10 @@ mod tests {
         let euc_grad = vec![1.0, 1.0];
         let nat_grad = ng.compute(&metric, &euc_grad).unwrap();
         // Natural gradient should scale down the high-curvature direction
-        assert!(nat_grad[0].abs() < euc_grad[0].abs(), "Natural gradient should reduce high-curvature direction");
+        assert!(
+            nat_grad[0].abs() < euc_grad[0].abs(),
+            "Natural gradient should reduce high-curvature direction"
+        );
         assert!(approx_eq(nat_grad[0], 0.01, TOL));
         assert!(approx_eq(nat_grad[1], 1.0, TOL));
     }
@@ -1821,8 +1853,12 @@ mod tests {
             let ll = l.multiply(&l.transpose());
             for i in 0..a.rows {
                 for j in 0..a.cols {
-                    assert!(approx_eq(ll.get(i, j), a.get(i, j), 1e-10),
-                        "Cholesky failed at ({},{})", i, j);
+                    assert!(
+                        approx_eq(ll.get(i, j), a.get(i, j), 1e-10),
+                        "Cholesky failed at ({},{})",
+                        i,
+                        j
+                    );
                 }
             }
         }
@@ -1875,14 +1911,32 @@ mod tests {
         // Verify KL non-negativity for several distribution pairs
         let fi = FisherInformation::new();
         let pairs = vec![
-            (NormalDistribution::new(0.0, 1.0), NormalDistribution::new(0.0, 1.0)),
-            (NormalDistribution::new(0.0, 1.0), NormalDistribution::new(1.0, 1.0)),
-            (NormalDistribution::new(-1.0, 0.5), NormalDistribution::new(2.0, 3.0)),
-            (NormalDistribution::new(5.0, 2.0), NormalDistribution::new(5.0, 0.5)),
+            (
+                NormalDistribution::new(0.0, 1.0),
+                NormalDistribution::new(0.0, 1.0),
+            ),
+            (
+                NormalDistribution::new(0.0, 1.0),
+                NormalDistribution::new(1.0, 1.0),
+            ),
+            (
+                NormalDistribution::new(-1.0, 0.5),
+                NormalDistribution::new(2.0, 3.0),
+            ),
+            (
+                NormalDistribution::new(5.0, 2.0),
+                NormalDistribution::new(5.0, 0.5),
+            ),
         ];
         for (p, q) in &pairs {
             let kl = fi.kl_divergence_normal(p, q);
-            assert!(kl >= -TOL, "KL should be non-negative for ({:?}, {:?}), got {}", p, q, kl);
+            assert!(
+                kl >= -TOL,
+                "KL should be non-negative for ({:?}, {:?}), got {}",
+                p,
+                q,
+                kl
+            );
         }
     }
 
@@ -1902,7 +1956,13 @@ mod tests {
         let d_pq = fi.fisher_rao_distance(&p, &q);
         let d_qr = fi.fisher_rao_distance(&q, &r);
         let d_pr = fi.fisher_rao_distance(&p, &r);
-        assert!(d_pr <= d_pq + d_qr + TOL, "Triangle inequality violated: {} > {} + {}", d_pr, d_pq, d_qr);
+        assert!(
+            d_pr <= d_pq + d_qr + TOL,
+            "Triangle inequality violated: {} > {} + {}",
+            d_pr,
+            d_pq,
+            d_qr
+        );
     }
 
     #[test]
@@ -1911,20 +1971,31 @@ mod tests {
         let fi = FisherInformation::new();
         let n = NormalDistribution::new(0.0, 1.0);
         // Generate pseudo-random samples using hashing to avoid overflow
-        let samples: Vec<f64> = (0..10000).map(|i| {
-            // Simple hash-like approach to avoid integer overflow
-            let v = (i as u64).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let v2 = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let u1 = ((v >> 33) as f64) / (1u64 << 31) as f64;
-            let u2 = ((v2 >> 33) as f64) / (1u64 << 31) as f64;
-            let u1 = u1.abs().clamp(1e-10, 1.0 - 1e-10);
-            let u2 = u2.abs().clamp(1e-10, 1.0 - 1e-10);
-            (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
-        }).collect();
+        let samples: Vec<f64> = (0..10000)
+            .map(|i| {
+                // Simple hash-like approach to avoid integer overflow
+                let v = (i as u64)
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let v2 = v
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let u1 = ((v >> 33) as f64) / (1u64 << 31) as f64;
+                let u2 = ((v2 >> 33) as f64) / (1u64 << 31) as f64;
+                let u1 = u1.abs().clamp(1e-10, 1.0 - 1e-10);
+                let u2 = u2.abs().clamp(1e-10, 1.0 - 1e-10);
+                (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
+            })
+            .collect();
         let emp = fi.metric(&n, &samples);
         let ana = fi.metric_analytical(&n);
         // g11 should be ~1.0, g22 should be ~2.0
-        assert!((emp.get(0, 0) - ana.get(0, 0)).abs() < 0.3, "empirical g11 = {} vs analytical {}", emp.get(0, 0), ana.get(0, 0));
+        assert!(
+            (emp.get(0, 0) - ana.get(0, 0)).abs() < 0.3,
+            "empirical g11 = {} vs analytical {}",
+            emp.get(0, 0),
+            ana.get(0, 0)
+        );
     }
 
     #[test]
@@ -1937,7 +2008,9 @@ mod tests {
         assert!(path.len() == 21);
         // Path should move away from start
         let final_point = path.last().unwrap();
-        assert!((final_point[0] - start[0]).abs() > 0.01 || (final_point[1] - start[1]).abs() > 0.01);
+        assert!(
+            (final_point[0] - start[0]).abs() > 0.01 || (final_point[1] - start[1]).abs() > 0.01
+        );
     }
 
     #[test]
@@ -1965,7 +2038,11 @@ mod tests {
             }
         }
         sum *= dx;
-        assert!(approx_eq(sum, 1.0, 0.01), "PDF should integrate to ~1.0, got {}", sum);
+        assert!(
+            approx_eq(sum, 1.0, 0.01),
+            "PDF should integrate to ~1.0, got {}",
+            sum
+        );
     }
 
     #[test]
