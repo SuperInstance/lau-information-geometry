@@ -1,23 +1,24 @@
 # lau-information-geometry
 
-> Every family of probability distributions lives on a curved surface called a **statistical manifold**. The Fisher information metric gives it a geometry. Natural gradient descent follows the curvature instead of fighting it — which is why it converges faster.
+Fisher information, natural gradient and a few exponential families; the curved-geometry parts (connection, geodesics, transport, Fisher-Rao) cover the one-dimensional normal family N(μ, σ²) only.
 
-[![tests](https://img.shields.io/badge/tests-83-green)]()
+> Every family of probability distributions lives on a curved surface called a **statistical manifold**. The Fisher information metric gives it a geometry. Natural gradient descent follows the curvature instead of fighting it — which often makes it converge faster.
+
 [![license](https://img.shields.io/badge/license-MIT-blue)]()
 
 ## What This Does
 
-This crate implements **information geometry** — the study of statistical manifolds equipped with the Fisher information metric — with support for geodesics, natural gradient descent, exponential family duality, and optimal transport-inspired divergences.
+This crate covers a small part of **information geometry**: the Fisher metric, its geodesics for the normal family, natural gradient steps and exponential family duality.
 
 It provides:
 
 - **Fisher information metric** — both analytical (for known families) and empirical (from samples via numerical gradients)
-- **5 exponential family distributions** — Normal, Normal (known σ), Normal (natural params), Bernoulli, Poisson, Exponential — each with sufficient statistics, log-partition, and Hessian
-- **Statistical manifold geometry** — Christoffel symbols (analytically computed for the Normal manifold), geodesics via RK4 integration, exponential map, and parallel transport
+- **5 exponential families** — Normal (natural params), Normal (known σ), Bernoulli, Poisson, Exponential — each with sufficient statistics, log-partition, and Hessian
+- **Statistical manifold geometry** — for the normal family only: Christoffel symbols, closed-form geodesics, exponential map, and parallel transport
 - **Natural gradient descent** — G⁻¹∇f optimization that respects Riemannian curvature
 - **KL divergence** — closed-form for normals, empirical from samples
-- **Fisher-Rao distance** — geodesic distance between distributions (acosh formula for normals)
-- **Amari's α-connections** — e-connection and m-connection duality for exponential families
+- **Fisher-Rao distance** — geodesic distance between two normals
+- **Amari duality** — the e-connection (zero in natural coordinates) and the dual (expectation) parameters
 
 Every type is `serde`-serializable. Pure Rust, no external solver dependencies.
 
@@ -32,13 +33,13 @@ The **Fisher information metric** gᵢⱼ(θ) = E[∂ᵢ log p(x|θ) · ∂ⱼ l
 
 Natural gradient descent corrects this by preconditioning with G⁻¹, ensuring each step moves the same "distance" on the manifold regardless of where you are.
 
-The crate verifies **10 named theorems** in its test suite, including:
+The test suite checks, on particular examples (not proofs):
 - Cramér-Rao bound: sample mean achieves the lower bound for Normal
 - KL divergence is non-negative (Gibbs inequality)
 - Fisher-Rao distance satisfies symmetry and triangle inequality
 - Fisher metric equals the Hessian of log-partition for exponential families
 - Cholesky decomposition: LLᵀ = A for all PD matrices
-- e-connection vanishes in natural coordinates (exponential families are flat)
+- The normal geodesics have the length that the Fisher-Rao distance gives
 
 ## Install
 
@@ -79,32 +80,33 @@ let path = ng.natural_gradient_descent(
     },
     0.1,   // learning rate
     50,    // steps
-);
+)?;
 
 // Geodesic on the Normal manifold
 let sm = StatisticalManifold::from_normal(&NormalDistribution::new(0.0, 1.0));
-let geodesic = sm.geodesic(&[0.0, 1.0], &[0.5, 0.0], 20);
-let endpoint = sm.exponential_map(&[0.0, 1.0], &[0.5, 0.0], 20);
+let geodesic = sm.geodesic(&[0.0, 1.0], &[0.5, 0.0], 20)?;
+let endpoint = sm.exponential_map(&[0.0, 1.0], &[0.5, 0.0], 20)?;
 
 // Christoffel symbols (analytically computed for Normal manifold)
-let gamma = sm.christoffel_symbols();
-// Γ²₂₂ = -1/σ, Γ¹₁₂ = -1/σ for σ=1
+let gamma = sm.christoffel_symbols()?;
+// Γσσσ = Γμμσ = -1/σ, Γσμμ = 1/(2σ)
 
 // Parallel transport along a curve
-let transported = sm.parallel_transport(&[1.0, 0.0], &geodesic);
+let transported = sm.parallel_transport(&[1.0, 0.0], &geodesic)?;
 
 // Exponential family duality
 let bernoulli = BernoulliDistribution::new(0.3);
 let ad = AmariDuality::from_exponential_family(&bernoulli);
 let e_conn = ad.e_connection(); // vanishes in natural coords
 let dual_params = ad.dual_parameters(&bernoulli); // E[T(x)] = p = 0.3
+# Ok::<(), GeometryError>(())
 ```
 
 ## API Reference
 
 ### DenseMatrix
 
-Row-major dense matrix for linear algebra (up to 6×6 for inverse operations).
+Row-major dense matrix for linear algebra . Mismatched shapes give NaN or `None`; `from_vec` with the wrong length and out-of-range indices panic.
 
 | Method | Description |
 |--------|-------------|
@@ -119,9 +121,9 @@ Row-major dense matrix for linear algebra (up to 6×6 for inverse operations).
 | `transpose()` | Transpose |
 | `determinant()` | Determinant (LU decomposition for n > 3) |
 | `trace()` | Trace |
-| `inverse()` | Gauss-Jordan elimination (n ≤ 6) |
+| `inverse()` | Gauss-Jordan elimination; `None` if singular |
 | `solve(b)` | Solve Ax = b via inverse |
-| `cholesky()` | Cholesky decomposition (LLᵀ = A) |
+| `cholesky()` | Cholesky decomposition of a symmetric PD matrix |
 | `is_positive_definite()` | PD check via Cholesky |
 | `row(i)` / `col(j)` | Extract row or column |
 
@@ -181,7 +183,7 @@ Computes Fisher information and related quantities.
 | `metric_analytical(dist)` | Analytical Fisher metric for Normal |
 | `kl_divergence(p, q, samples)` | Empirical KL(p\|q) from samples |
 | `kl_divergence_normal(p, q)` | Closed-form KL for normals |
-| `fisher_rao_distance(p, q)` | Geodesic distance (acosh formula for full Normal manifold) |
+| `fisher_rao_distance(p, q)` | Geodesic distance (`2√2 asinh(√((Δμ²/2 + Δσ²)/(4σ₁σ₂)))`) |
 | `fisher_rao_distance_known_sigma(μ₁, μ₂, σ)` | d = \|μ₁ − μ₂\| / σ |
 
 ### StatisticalManifold
@@ -192,10 +194,10 @@ The geometric structure of a statistical manifold.
 |--------|-------------|
 | `new(fisher_metric)` | Create from Fisher metric tensor |
 | `from_normal(dist)` | Create from a Normal distribution |
-| `christoffel_symbols()` | Γᵢⱼᵏ for the Normal manifold (analytical) |
-| `geodesic(start, velocity, steps)` | RK4 integration of geodesic equation |
+| `christoffel_symbols()` | Γᵢⱼᵏ for the Normal manifold (analytical); normal metric only |
+| `geodesic(start, velocity, steps)` | Closed-form geodesic, sampled on t ∈ [0, 1] |
 | `exponential_map(point, tangent, steps)` | exp_p(v) = γ(1) along geodesic |
-| `parallel_transport(vector, along)` | Transport a tangent vector along a curve |
+| `parallel_transport(vector, along)` | Transport a tangent vector along a polyline |
 
 ### NaturalGradient
 
@@ -203,7 +205,7 @@ Natural gradient: ∇̃f = G⁻¹∇f.
 
 | Method | Description |
 |--------|-------------|
-| `compute(metric, euclidean_grad)` | Single natural gradient step: G⁻¹∇f |
+| `compute(metric, euclidean_grad)` | G⁻¹∇f; an error if G is not symmetric PD |
 | `natural_gradient_descent(start, obj, grad, metric, lr, steps)` | Full optimization run |
 
 ### AmariDuality
@@ -215,7 +217,6 @@ Amari's α-connections and e/m duality on exponential family manifolds.
 | `new(eta, metric)` | Create from natural params and Fisher metric |
 | `from_exponential_family(ef)` | Create from any exponential family distribution |
 | `e_connection()` | α = +1 connection (vanishes in natural coordinates) |
-| `m_connection()` | α = −1 connection |
 | `dual_parameters(ef)` | θ* = ∇A(η) = E[T(x)] (expectation parameters) |
 | `verify_hessian_metric(ef)` | Check that ∇²A(η) is positive definite |
 
@@ -223,7 +224,7 @@ Amari's α-connections and e/m duality on exponential family manifolds.
 
 ### Architecture
 
-```
+```text
 ProbabilityDistribution trait    ← log_prob, parameters, num_parameters
   └→ NormalDistribution          ← analytical Fisher info, grad log prob
 
@@ -236,19 +237,19 @@ ExponentialFamily trait          ← sufficient stats, log-partition, Hessian
 
 FisherInformation                ← empirical + analytical metric computation
   └→ KL divergence              ← closed-form (Normal) + empirical (samples)
-  └→ Fisher-Rao distance        ← acosh formula + known-σ shortcut
+  └→ Fisher-Rao distance        ← closed form + known-σ shortcut
 
 StatisticalManifold              ← Fisher metric + Christoffel symbols
-  └→ Geodesics                  ← RK4 integration of d²θ/dt² + Γ(dθ/dt)² = 0
+  └→ Geodesics                  ← closed-form solution of d²θ/dt² + Γ(dθ/dt)² = 0
   └→ Exponential map             ← exp_p(v) = γ(1)
-  └→ Parallel transport          ← dv/dt + Γ·v·(dθ/dt) = 0
+  └→ Parallel transport          ← dv/dt + Γ·v·(dθ/dt) = 0, exact per segment
 
 NaturalGradient                  ← G⁻¹∇f preconditioned descent
   └→ NGD optimizer               ← full optimization loop
 
-AmariDuality                     ← e/m dual connections on exponential families
+AmariDuality                     ← e-connection and dual parameters
 
-DenseMatrix                      ← linear algebra backbone (up to 6×6 inverse)
+DenseMatrix                      ← linear algebra backbone
 ```
 
 ### The Normal Manifold
@@ -256,9 +257,9 @@ DenseMatrix                      ← linear algebra backbone (up to 6×6 inverse
 The Normal distribution N(μ, σ²) with parameters θ = (μ, σ) has:
 
 - **Fisher metric**: g = diag(1/σ², 2/σ²) — diagonal because μ and σ are orthogonal parameters
-- **Christoffel symbols**: Non-zero entries include Γ¹₁₂ = −1/σ and Γ²₂₂ = −1/σ, computed analytically from the metric derivatives
-- **Geodesics**: Integrated via 4th-order Runge-Kutta of the geodesic equation d²θᵏ/dt² + Γᵢⱼᵏ (dθⁱ/dt)(dθʲ/dt) = 0
-- **Fisher-Rao distance**: d(p, q) = acosh((μ₁−μ₂)²/(2σ₁σ₂) + (σ₁²+σ₂²)/(2σ₁σ₂))
+- **Christoffel symbols**: the non-zero entries are Γμμσ = Γσσσ = −1/σ and Γσμμ = 1/(2σ)
+- **Geodesics**: half ellipses (or vertical lines), the closed-form solutions of d²θᵏ/dt² + Γᵢⱼᵏ (dθⁱ/dt)(dθʲ/dt) = 0
+- **Fisher-Rao distance**: d(p, q) = √2 · acosh(1 + ((μ₁−μ₂)²/2 + (σ₁−σ₂)²)/(2σ₁σ₂))
 
 ### Exponential Family Duality
 
@@ -307,13 +308,13 @@ Geodesics satisfy the second-order ODE:
 
 $$\frac{d^2\theta^k}{dt^2} + \sum_{i,j} \Gamma_{ij}^k \frac{d\theta^i}{dt} \frac{d\theta^j}{dt} = 0$$
 
-where Γᵢⱼᵏ are the Christoffel symbols of the Levi-Civita connection. The crate integrates this via RK4.
+where Γᵢⱼᵏ are the Christoffel symbols of the Levi-Civita connection. The crate uses their closed form for the normal family.
 
 Parallel transport moves a tangent vector along a curve while keeping it "as parallel as possible":
 
 $$\frac{dv^k}{dt} + \sum_{i,j} \Gamma_{ij}^k v^i \frac{d\theta^j}{dt} = 0$$
 
-### Named Theorems (verified in tests)
+### Statements checked on examples in the tests
 
 | # | Theorem | Statement |
 |---|---------|-----------|
@@ -322,7 +323,7 @@ $$\frac{dv^k}{dt} + \sum_{i,j} \Gamma_{ij}^k v^i \frac{d\theta^j}{dt} = 0$$
 | 3 | KL divergence formula | Closed form for Normal pairs |
 | 4 | Fisher-Rao known σ | d = \|μ₁ − μ₂\| / σ |
 | 5 | Hessian = metric | ∇²A(η) = G for all exponential families (PD check) |
-| 6 | Natural gradient efficiency | NGD converges faster than Euclidean on curved manifolds |
+| 6 | Natural gradient efficiency | NGD beats plain gradient descent on one example |
 | 7 | Cholesky decomposition | LLᵀ = A verified for multiple PD matrices |
 | 8 | KL non-negativity | Gibbs inequality verified for multiple distribution pairs |
 | 9 | Fisher-Rao symmetry + triangle inequality | Metric properties of geodesic distance |
@@ -330,19 +331,7 @@ $$\frac{dv^k}{dt} + \sum_{i,j} \Gamma_{ij}^k v^i \frac{d\theta^j}{dt} = 0$$
 
 ## Testing
 
-**83 tests** covering:
-
-- **DenseMatrix**: identity, multiplication, addition, subtraction, transpose, determinant (2×2, 3×3, larger), inverse (2×2, 3×3, 6×6), trace, solve, scale, Cholesky (2×2, 3×3), positive-definiteness, diagonal, row/col extraction, display
-- **NormalDistribution**: log-prob, prob, parameters, set parameters, gradient, mean/variance/std dev, log-prob symmetry, PDF integrates to 1
-- **Fisher information**: analytical metric, empirical metric convergence, Fisher-Rao distance (same point, symmetry, known σ, triangle inequality)
-- **KL divergence**: same distribution = 0, non-negativity, closed-form formula, asymmetry, empirical estimation
-- **Exponential families**: Bernoulli (log-partition, gradient, Hessian, natural param roundtrip), Poisson (log-partition, gradient, Hessian), Exponential (log-partition, gradient, Hessian), NormalNatural (parameters, roundtrip, sufficient stats, gradient), NormalKnownSigma (η↔μ conversion, Hessian)
-- **Statistical manifold**: from Normal, Christoffel symbols, geodesics (constant σ, general), exponential map, parallel transport, geodesic length
-- **Natural gradient**: single computation, descent convergence, geometry-aware scaling, Fisher metric inverse preconditioning
-- **Amari duality**: e-connection flatness, dual parameters (Bernoulli, Poisson), Hessian-metric verification
-- **Serde round-trips**: every public type serializes/deserializes correctly
-
-Run tests with:
+The tests compare the connection with finite differences of the metric, and the geodesics with the Fisher-Rao distance on random cases.
 
 ```bash
 cargo test

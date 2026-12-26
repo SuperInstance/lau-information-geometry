@@ -8,6 +8,21 @@
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
+/// Why a computation could not be done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GeometryError(pub &'static str);
+
+impl std::fmt::Display for GeometryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for GeometryError {}
+
+/// Upper bound on the number of steps of a path.
+pub const MAX_STEPS: usize = 1_000_000;
+
 // ─── DenseMatrix ────────────────────────────────────────────────────────────────
 
 /// A dense matrix for linear algebra operations.
@@ -64,9 +79,15 @@ impl DenseMatrix {
         self.data[i * self.cols + j] = v;
     }
 
+    fn same_shape(&self, other: &DenseMatrix) -> bool {
+        self.rows == other.rows && self.cols == other.cols
+    }
+
+    /// Element-wise sum. All NaN if the shapes differ.
     pub fn add(&self, other: &DenseMatrix) -> DenseMatrix {
-        assert_eq!(self.rows, other.rows);
-        assert_eq!(self.cols, other.cols);
+        if !self.same_shape(other) {
+            return self.scale(f64::NAN);
+        }
         let data: Vec<f64> = self
             .data
             .iter()
@@ -77,8 +98,9 @@ impl DenseMatrix {
     }
 
     pub fn subtract(&self, other: &DenseMatrix) -> DenseMatrix {
-        assert_eq!(self.rows, other.rows);
-        assert_eq!(self.cols, other.cols);
+        if !self.same_shape(other) {
+            return self.scale(f64::NAN);
+        }
         let data: Vec<f64> = self
             .data
             .iter()
@@ -89,8 +111,11 @@ impl DenseMatrix {
     }
 
     pub fn multiply(&self, other: &DenseMatrix) -> DenseMatrix {
-        assert_eq!(self.cols, other.rows);
         let mut result = DenseMatrix::new(self.rows, other.cols);
+        if self.cols != other.rows {
+            result.data.fill(f64::NAN);
+            return result;
+        }
         for i in 0..self.rows {
             for j in 0..other.cols {
                 let mut sum = 0.0;
@@ -120,7 +145,9 @@ impl DenseMatrix {
 
     /// Compute determinant (for small matrices).
     pub fn determinant(&self) -> f64 {
-        assert_eq!(self.rows, self.cols, "matrix must be square");
+        if self.rows != self.cols {
+            return f64::NAN;
+        }
         let n = self.rows;
         match n {
             0 => 1.0,
@@ -165,7 +192,7 @@ impl DenseMatrix {
                         det *= -1.0;
                     }
                     let pivot = mat.get(col, col);
-                    if pivot.abs() < 1e-15 {
+                    if pivot == 0.0 {
                         return 0.0;
                     }
                     det *= pivot;
@@ -181,18 +208,25 @@ impl DenseMatrix {
         }
     }
 
+    /// Sum of the diagonal. NaN if the matrix is not square.
     pub fn trace(&self) -> f64 {
-        assert_eq!(self.rows, self.cols);
+        if self.rows != self.cols {
+            return f64::NAN;
+        }
         (0..self.rows).map(|i| self.get(i, i)).sum()
     }
 
     /// Compute inverse for small matrices (≤6×6).
     pub fn inverse(&self) -> Option<DenseMatrix> {
-        assert_eq!(self.rows, self.cols);
         let n = self.rows;
-        if n > 6 {
+        if n != self.cols || self.data.iter().any(|v| !v.is_finite()) {
             return None;
         }
+        // Largest entry of each column: a pivot that is only rounding noise
+        // against it marks a singular matrix.
+        let scale: Vec<f64> = (0..n)
+            .map(|j| self.col(j).iter().fold(0.0, |m: f64, v| m.max(v.abs())))
+            .collect();
         // Augmented matrix [A | I]
         let mut aug = DenseMatrix::new(n, 2 * n);
         for i in 0..n {
@@ -202,7 +236,7 @@ impl DenseMatrix {
             aug.set(i, n + i, 1.0);
         }
         // Gauss-Jordan elimination
-        for col in 0..n {
+        for (col, &largest) in scale.iter().enumerate() {
             let mut max_row = col;
             let mut max_val = aug.get(col, col).abs();
             for row in (col + 1)..n {
@@ -220,7 +254,7 @@ impl DenseMatrix {
                 }
             }
             let pivot = aug.get(col, col);
-            if pivot.abs() < 1e-15 {
+            if pivot.abs() <= n as f64 * f64::EPSILON * largest {
                 return None;
             }
             for j in 0..(2 * n) {
@@ -247,6 +281,9 @@ impl DenseMatrix {
 
     /// Solve Ax = b.
     pub fn solve(&self, b: &[f64]) -> Option<Vec<f64>> {
+        if b.len() != self.rows {
+            return None;
+        }
         let inv = self.inverse()?;
         let mut result = vec![0.0; b.len()];
         for (i, r) in result.iter_mut().enumerate().take(inv.rows) {
@@ -263,9 +300,21 @@ impl DenseMatrix {
     }
 
     /// Cholesky decomposition: returns L such that LLᵀ = A.
+    /// Lower factor L with LLᵀ = A, or `None` unless A is square, finite,
+    /// symmetric and positive definite.
     pub fn cholesky(&self) -> Option<DenseMatrix> {
-        assert_eq!(self.rows, self.cols);
         let n = self.rows;
+        if n != self.cols || self.data.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        for i in 0..n {
+            for j in 0..i {
+                let (a, b) = (self.get(i, j), self.get(j, i));
+                if (a - b).abs() > 1e-9 * a.abs().max(b.abs()) {
+                    return None;
+                }
+            }
+        }
         let mut l = DenseMatrix::new(n, n);
         for i in 0..n {
             for j in 0..=i {
@@ -275,7 +324,7 @@ impl DenseMatrix {
                 }
                 if i == j {
                     let diag = self.get(i, i) - sum;
-                    if diag <= 0.0 {
+                    if !(diag > 0.0 && diag.is_finite()) {
                         return None;
                     }
                     l.set(i, j, diag.sqrt());
@@ -727,11 +776,7 @@ impl FisherInformation {
         let n = samples.len() as f64;
         let mut kl = 0.0;
         for &x in samples {
-            let lp = p.log_prob(x);
-            let lq = q.log_prob(x);
-            if lp > f64::NEG_INFINITY {
-                kl += lp - lq;
-            }
+            kl += p.log_prob(x) - q.log_prob(x);
         }
         kl / n
     }
@@ -743,6 +788,9 @@ impl FisherInformation {
         p: &NormalDistribution,
         q: &NormalDistribution,
     ) -> f64 {
+        if !(valid_normal(p) && valid_normal(q)) {
+            return f64::NAN;
+        }
         (q.sigma / p.sigma).ln()
             + (p.sigma * p.sigma + (p.mu - q.mu).powi(2)) / (2.0 * q.sigma * q.sigma)
             - 0.5
@@ -753,33 +801,28 @@ impl FisherInformation {
     /// For the full manifold, we use the information-geodesic distance:
     /// d = 2√2 · arctanh(√(1 − (σ₁σ₂/(v²))³) / (1 + σ₁σ₂/v²)^(3/2))
     /// But the standard result for univariate normals uses the simpler form.
-    pub fn fisher_rao_distance(
-        &self,
-        p: &NormalDistribution,
-        q: &NormalDistribution,
-    ) -> f64 {
-        // Fisher-Rao distance on the normal manifold:
-        // For the full (μ, σ) parameter space, the geodesic distance is:
-        // d = 2√2 · |arctan((μ₂-μ₁)/(σ₁+σ₂)·√(σ₁σ₂)) / √2 + ½ln(σ₂/σ₁)|
-        // 
-        // Simplified known-σ case: d = |μ₁ - μ₂| / σ
-        // General case using the standard formula:
-        let _ratio = q.sigma / p.sigma;
-        let _mu_diff = (q.mu - p.mu) / p.sigma;
-        // Use: d² = 2 · (ln(σ₂/σ₁))² + (μ₁-μ₂)²·2/(σ₁²+σ₂²)  (not exact geodesic)
-        // The exact geodesic distance on the Poincaré upper half-plane model:
-        // d = arccosh(1 + (μ₁-μ₂)²/(2σ₁σ₂) + (σ₁²+σ₂²)/(2σ₁σ₂) - 1)
-        // = arccosh((μ₁-μ₂)²/(2σ₁σ₂) + (σ₁²+σ₂²)/(2σ₁σ₂))
-        let s1s2 = p.sigma * q.sigma;
-        let arg = (p.mu - q.mu).powi(2) / (2.0 * s1s2)
-            + (p.sigma * p.sigma + q.sigma * q.sigma) / (2.0 * s1s2);
-        arg.acosh()
+    /// Fisher-Rao (geodesic) distance between two normals:
+    /// `2√2 asinh( √((Δμ²/2 + Δσ²) / (4σ₁σ₂)) )`, the hyperbolic distance in
+    /// the coordinates (μ/√2, σ) scaled by √2. NaN for an invalid distribution.
+    pub fn fisher_rao_distance(&self, p: &NormalDistribution, q: &NormalDistribution) -> f64 {
+        if !(valid_normal(p) && valid_normal(q)) {
+            return f64::NAN;
+        }
+        let chord = ((p.mu - q.mu) / std::f64::consts::SQRT_2).hypot(p.sigma - q.sigma);
+        2.0 * std::f64::consts::SQRT_2 * (chord / (2.0 * p.sigma.sqrt() * q.sigma.sqrt())).asinh()
     }
 
-    /// Fisher-Rao distance for known σ case: d = |μ₁ − μ₂| / σ.
+    /// `|μ₁ − μ₂| / σ`. NaN unless σ is positive and finite.
     pub fn fisher_rao_distance_known_sigma(&self, mu1: f64, mu2: f64, sigma: f64) -> f64 {
+        if !(sigma > 0.0 && sigma.is_finite()) {
+            return f64::NAN;
+        }
         (mu1 - mu2).abs() / sigma
     }
+}
+
+fn valid_normal(d: &NormalDistribution) -> bool {
+    d.mu.is_finite() && d.sigma > 0.0 && d.sigma.is_finite()
 }
 
 impl Default for FisherInformation {
@@ -813,249 +856,140 @@ impl StatisticalManifold {
         Self::new(dist.fisher_information())
     }
 
-    /// Christoffel symbols of the second kind:
-    /// Γᵢⱼᵏ = ½ gᵏˡ (∂ᵢgⱼˡ + ∂ⱼgᵢˡ − ∂ˡgᵢⱼ)
+    /// Christoffel symbols of the normal family N(μ, σ²) at the σ implied by
+    /// the stored metric; `gamma[i][j][k]` is Γᵏᵢⱼ with 0 = μ, 1 = σ.
     ///
-    /// For the normal manifold with g = diag(1/σ², 2/σ²), we compute analytically:
-    /// The Christoffel symbols are non-zero because g depends on σ (θ₂).
-    pub fn christoffel_symbols(&self) -> Vec<Vec<Vec<f64>>> {
-        // For the normal distribution manifold, parameters θ = (μ, σ)
-        // g₁₁ = 1/σ², g₂₂ = 2/σ², g₁₂ = g₂₁ = 0
-        // g¹¹ = σ², g²² = σ²/2
-        //
-        // ∂g₁₁/∂μ = 0,  ∂g₁₁/∂σ = −2/σ³
-        // ∂g₂₂/∂μ = 0,  ∂g₂₂/∂σ = −4/σ³
-        // ∂g₁₂/∂μ = 0,  ∂g₁₂/∂σ = 0
-        //
-        // Using the metric stored in self.fisher_metric (at a specific σ):
-        // We need σ from the metric. g₁₁ = 1/σ² => σ = 1/√g₁₁
-        let g11 = self.fisher_metric.get(0, 0);
-        let _g22 = self.fisher_metric.get(1, 1);
-        let sigma2 = 1.0 / g11; // σ²
-        let sigma = sigma2.sqrt();
-        let sigma3 = sigma2 * sigma;
-
-        // g^11 = σ², g^22 = σ²/2
-        let g_inv_11 = sigma2;
-        let g_inv_22 = sigma2 / 2.0;
-
-        // Derivatives of metric components w.r.t. θ = (μ, σ):
-        // dg_11/dμ = 0, dg_11/dσ = -2/σ³
-        // dg_22/dμ = 0, dg_22/dσ = -4/σ³
-        // dg_12/dμ = 0, dg_12/dσ = 0
-        let dg11_dmu = 0.0;
-        let dg11_dsigma = -2.0 / sigma3;
-        let dg22_dmu = 0.0;
-        let dg22_dsigma = -4.0 / sigma3;
-        let dg12_dmu = 0.0;
-        let dg12_dsigma = 0.0;
-
-        // Γᵢⱼᵏ = ½ Σ_l g^kl (∂ᵢgⱼl + ∂ⱼgᵢl − ∂lgᵢⱼ)
-        let n = 2;
-        let mut gamma = vec![vec![vec![0.0; n]; n]; n];
-
-        // Precompute derivatives: dg[a][b] = ∂g_ab/∂θ_c
-        // dg[i][j][l] = ∂g_ij/∂θ_l
-        let dg = [
-            [[dg11_dmu, dg11_dsigma], [dg12_dmu, dg12_dsigma]],
-            [[dg12_dmu, dg12_dsigma], [dg22_dmu, dg22_dsigma]],
-        ];
-
-        let g_inv = [[g_inv_11, 0.0], [0.0, g_inv_22]];
-
-        for k in 0..n {
-            for i in 0..n {
-                for j in 0..n {
-                    let mut sum = 0.0;
-                    for l in 0..n {
-                        sum += g_inv[k][l]
-                            * (dg[i][j][l] + dg[j][i][l] - dg[l][i][j]);
-                    }
-                    gamma[i][j][k] = 0.5 * sum;
-                }
-            }
-        }
-
-        gamma
+    /// Fails unless the metric is diag(1/σ², 2/σ²): no other family is supported.
+    pub fn christoffel_symbols(&self) -> Result<Vec<Vec<Vec<f64>>>, GeometryError> {
+        let sigma = self.normal_sigma()?;
+        let mut gamma = vec![vec![vec![0.0; 2]; 2]; 2];
+        gamma[0][1][0] = -1.0 / sigma;
+        gamma[1][0][0] = -1.0 / sigma;
+        gamma[0][0][1] = 0.5 / sigma;
+        gamma[1][1][1] = -1.0 / sigma;
+        Ok(gamma)
     }
 
-    /// Compute geodesic by numerical integration of the geodesic equation:
-    /// d²θᵏ/dt² + Γᵢⱼᵏ (dθⁱ/dt)(dθʲ/dt) = 0
+    fn normal_sigma(&self) -> Result<f64, GeometryError> {
+        let g = &self.fisher_metric;
+        let unsupported = GeometryError("only the normal metric diag(1/s^2, 2/s^2) is supported");
+        if g.rows != 2 || g.cols != 2 || g.data.len() != 4 {
+            return Err(unsupported);
+        }
+        let (a, b) = (g.get(0, 0), g.get(1, 1));
+        let normal = a > 0.0
+            && a.is_finite()
+            && (b - 2.0 * a).abs() <= 1e-9 * a
+            && g.get(0, 1) == 0.0
+            && g.get(1, 0) == 0.0;
+        if normal {
+            Ok(1.0 / a.sqrt())
+        } else {
+            Err(unsupported)
+        }
+    }
+
+    /// The geodesic of the normal family from `start = (μ, σ)` with initial
+    /// velocity `velocity`, sampled at `steps + 1` equally spaced times in [0, 1].
+    /// The closed form (a half ellipse in (μ, σ), or a vertical line) is used.
     pub fn geodesic(
         &self,
         start: &[f64],
         velocity: &[f64],
         steps: usize,
-    ) -> Vec<Vec<f64>> {
-        let n = start.len();
-        let dt = 1.0 / steps as f64;
-        let mut path = Vec::with_capacity(steps + 1);
-        let mut theta = start.to_vec();
-        let mut vel = velocity.to_vec();
-        path.push(theta.clone());
-
-        let _gamma = self.christoffel_symbols();
-
-        for _ in 0..steps {
-            // RK4 integration of the geodesic equation
-            // State: (θ, dθ/dt)
-            // dθ/dt = vel
-            // d²θ/dt² = -Σ Γᵢⱼᵏ vel_i vel_j
-
-            let accel = |th: &[f64], v: &[f64]| -> Vec<f64> {
-                // Recompute Christoffel symbols at the current point
-                // For the normal manifold, we can compute from σ = θ[1]
-                let sigma_cur = th[1];
-                if sigma_cur <= 1e-10 {
-                    return vec![0.0; n];
-                }
-                let sigma2_cur = sigma_cur * sigma_cur;
-                let sigma3_cur = sigma2_cur * sigma_cur;
-
-                let g_inv_11 = sigma2_cur;
-                let g_inv_22 = sigma2_cur / 2.0;
-                let g_inv_arr = [[g_inv_11, 0.0], [0.0, g_inv_22]];
-
-                let dg11_ds = -2.0 / sigma3_cur;
-                let dg22_ds = -4.0 / sigma3_cur;
-                let dg = [
-                    [[0.0, dg11_ds], [0.0, 0.0]],
-                    [[0.0, 0.0], [0.0, dg22_ds]],
-                ];
-
-                let mut result = vec![0.0; n];
-                for k in 0..n {
-                    for (i, vi) in v.iter().enumerate() {
-                        for (j, vj) in v.iter().enumerate() {
-                            let mut gamma_ijk = 0.0;
-                            for l in 0..n {
-                                gamma_ijk += 0.5 * g_inv_arr[k][l]
-                                    * (dg[i][j][l] + dg[j][i][l] - dg[l][i][j]);
-                            }
-                            result[k] -= gamma_ijk * vi * vj;
-                        }
-                    }
-                }
-                result
-            };
-
-            // RK4
-            let k1_v = accel(&theta, &vel);
-            let k1_t = vel.clone();
-
-            let mut theta2 = vec![0.0; n];
-            let mut vel2 = vec![0.0; n];
-            for i in 0..n {
-                theta2[i] = theta[i] + 0.5 * dt * k1_t[i];
-                vel2[i] = vel[i] + 0.5 * dt * k1_v[i];
-            }
-            let k2_v = accel(&theta2, &vel2);
-            let k2_t = vel2.clone();
-
-            for i in 0..n {
-                theta2[i] = theta[i] + 0.5 * dt * k2_t[i];
-                vel2[i] = vel[i] + 0.5 * dt * k2_v[i];
-            }
-            let k3_v = accel(&theta2, &vel2);
-            let k3_t = vel2.clone();
-
-            for i in 0..n {
-                theta2[i] = theta[i] + dt * k3_t[i];
-                vel2[i] = vel[i] + dt * k3_v[i];
-            }
-            let k4_v = accel(&theta2, &vel2);
-            let k4_t = vel2.clone();
-
-            for i in 0..n {
-                theta[i] += dt / 6.0 * (k1_t[i] + 2.0 * k2_t[i] + 2.0 * k3_t[i] + k4_t[i]);
-                vel[i] += dt / 6.0 * (k1_v[i] + 2.0 * k2_v[i] + 2.0 * k3_v[i] + k4_v[i]);
-            }
-
-            path.push(theta.clone());
+    ) -> Result<Vec<Vec<f64>>, GeometryError> {
+        self.normal_sigma()?;
+        let (mu, sigma) = point(start)?;
+        if velocity.len() != 2 || velocity.iter().any(|v| !v.is_finite()) {
+            return Err(GeometryError("velocity must be two finite numbers"));
         }
-
-        path
+        if steps == 0 || steps > MAX_STEPS {
+            return Err(GeometryError("steps must be between 1 and MAX_STEPS"));
+        }
+        // Half-plane coordinates x = mu / sqrt 2, y = sigma.
+        let vx = velocity[0] / std::f64::consts::SQRT_2;
+        let speed = vx.hypot(velocity[1]) / sigma;
+        let angle = 0.5 * (-vx).atan2(velocity[1]);
+        let (sin, cos) = angle.sin_cos();
+        let mut path = Vec::with_capacity(steps + 1);
+        path.push(start.to_vec());
+        for step in 1..=steps {
+            let length = speed * step as f64 / steps as f64;
+            let y = if length == 0.0 {
+                1.0
+            } else if sin == 0.0 {
+                length.exp()
+            } else {
+                1.0 / (cos * cos * (-length).exp() + sin * sin * length.exp())
+            };
+            let x = if sin == 0.0 || length == 0.0 {
+                0.0
+            } else {
+                -2.0 * cos * sin * length.sinh() * y
+            };
+            let p = vec![mu + std::f64::consts::SQRT_2 * sigma * x, sigma * y];
+            point(&p).map_err(|_| GeometryError("geodesic leaves the range of f64"))?;
+            path.push(p);
+        }
+        Ok(path)
     }
 
-    /// Exponential map: exp_p(v) = γ(1) where γ is the geodesic starting at p with velocity v.
+    /// The endpoint γ(1) of [`Self::geodesic`].
     pub fn exponential_map(
         &self,
-        point: &[f64],
+        base: &[f64],
         tangent: &[f64],
         steps: usize,
-    ) -> Vec<f64> {
-        let path = self.geodesic(point, tangent, steps);
-        path.into_iter().last().unwrap_or_else(|| point.to_vec())
+    ) -> Result<Vec<f64>, GeometryError> {
+        let mut path = self.geodesic(base, tangent, steps)?;
+        path.pop().ok_or(GeometryError("empty path"))
     }
 
-    /// Parallel transport of a tangent vector along a curve.
-    /// Returns the transported vector at each point along the curve.
+    /// Levi-Civita transport of `vector` along the polyline `along` of (μ, σ)
+    /// points, exact for each straight segment. One vector per point.
     pub fn parallel_transport(
         &self,
         vector: &[f64],
         along: &[Vec<f64>],
-    ) -> Vec<Vec<f64>> {
-        if along.len() < 2 {
-            return vec![vector.to_vec()];
+    ) -> Result<Vec<Vec<f64>>, GeometryError> {
+        self.normal_sigma()?;
+        if vector.len() != 2 || vector.iter().any(|v| !v.is_finite()) {
+            return Err(GeometryError("vector must be two finite numbers"));
         }
-        let n = vector.len();
-        let mut transported = Vec::with_capacity(along.len());
-        let mut v = vector.to_vec();
-        transported.push(v.clone());
-
-        for idx in 0..along.len() - 1 {
-            let th = &along[idx];
-            let th_next = &along[idx + 1];
-
-            // Compute tangent to curve: dθ/dt ≈ (θ_{k+1} - θ_k) / dt
-            let dt = 1.0; // normalized step
-            let curve_vel: Vec<f64> = th_next.iter().zip(th.iter()).map(|(a, b)| (a - b) / dt).collect();
-
-            // Christoffel symbols at current point
-            let sigma_cur = if n > 1 { th[1] } else { 1.0 };
-            if sigma_cur <= 1e-10 {
-                transported.push(v.clone());
-                continue;
+        let mut transported = vec![vector.to_vec()];
+        let Some(first) = along.first() else {
+            return Ok(transported);
+        };
+        let (mut mu, mut sigma) = point(first)?;
+        // Half-plane components divided by y only rotate along a curve.
+        let mut w = [
+            vector[0] / std::f64::consts::SQRT_2 / sigma,
+            vector[1] / sigma,
+        ];
+        for next in &along[1..] {
+            let (mu1, sigma1) = point(next)?;
+            let dx = (mu1 - mu) / std::f64::consts::SQRT_2;
+            let r = (sigma1 - sigma) / sigma;
+            let mean = if r == 0.0 { 1.0 } else { r.ln_1p() / r };
+            let (sin, cos) = (dx / sigma * mean).sin_cos();
+            w = [cos * w[0] + sin * w[1], cos * w[1] - sin * w[0]];
+            (mu, sigma) = (mu1, sigma1);
+            let v = vec![w[0] * sigma * std::f64::consts::SQRT_2, w[1] * sigma];
+            if v.iter().any(|c| !c.is_finite()) {
+                return Err(GeometryError("transport leaves the range of f64"));
             }
-            let sigma2_cur = sigma_cur * sigma_cur;
-            let sigma3_cur = sigma2_cur * sigma_cur;
-            let g_inv_11 = sigma2_cur;
-            let g_inv_22 = sigma2_cur / 2.0;
-            let g_inv_arr = [[g_inv_11, 0.0], [0.0, g_inv_22]];
-
-            let dg11_ds = -2.0 / sigma3_cur;
-            let dg22_ds = -4.0 / sigma3_cur;
-            let dg = [
-                [[0.0, dg11_ds], [0.0, 0.0]],
-                [[0.0, 0.0], [0.0, dg22_ds]],
-            ];
-
-            // Parallel transport equation: dvᵏ/dt + Γⁱⱼᵏ vⁱ dθʲ/dt = 0
-            let mut dv = vec![0.0; n];
-            for k in 0..n {
-                for i in 0..n {
-                    for j in 0..n {
-                        let mut gamma_ijk = 0.0;
-                        for l in 0..n {
-                            gamma_ijk += 0.5 * g_inv_arr[k][l]
-                                * (dg[i][j][l] + dg[j][i][l] - dg[l][i][j]);
-                        }
-                        dv[k] -= gamma_ijk * v[i] * curve_vel[j];
-                    }
-                }
-            }
-
-            for k in 0..n {
-                v[k] += dv[k] * dt;
-            }
-            transported.push(v.clone());
+            transported.push(v);
         }
-
-        transported
+        Ok(transported)
     }
 }
 
-// ─── NaturalGradient ────────────────────────────────────────────────────────────
+fn point(p: &[f64]) -> Result<(f64, f64), GeometryError> {
+    match *p {
+        [mu, sigma] if mu.is_finite() && sigma > 0.0 && sigma.is_finite() => Ok((mu, sigma)),
+        _ => Err(GeometryError("a point is (mu, sigma) with finite mu and sigma > 0")),
+    }
+}
 
 /// Natural gradient: ∇̃f = G⁻¹∇f.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1067,11 +1001,45 @@ impl NaturalGradient {
     }
 
     /// Compute natural gradient: G⁻¹∇f.
-    pub fn compute(&self, metric: &DenseMatrix, euclidean_grad: &[f64]) -> Vec<f64> {
-        metric.solve(euclidean_grad).unwrap_or_else(|| euclidean_grad.to_vec())
+    /// G⁻¹∇f, solved by Cholesky. Fails unless the metric is symmetric positive
+    /// definite and matches the gradient; it never falls back to the plain gradient.
+    pub fn compute(
+        &self,
+        metric: &DenseMatrix,
+        euclidean_grad: &[f64],
+    ) -> Result<Vec<f64>, GeometryError> {
+        let n = euclidean_grad.len();
+        if metric.rows != n || metric.cols != n || metric.data.len() != n * n {
+            return Err(GeometryError("metric and gradient sizes differ"));
+        }
+        if euclidean_grad.iter().any(|v| !v.is_finite()) {
+            return Err(GeometryError("gradient is not finite"));
+        }
+        let l = metric
+            .cholesky()
+            .ok_or(GeometryError("metric is not symmetric positive definite"))?;
+        let mut x = euclidean_grad.to_vec();
+        for i in 0..n {
+            for k in 0..i {
+                x[i] -= l.get(i, k) * x[k];
+            }
+            x[i] /= l.get(i, i);
+        }
+        for i in (0..n).rev() {
+            for k in i + 1..n {
+                x[i] -= l.get(k, i) * x[k];
+            }
+            x[i] /= l.get(i, i);
+        }
+        if x.iter().any(|v| !v.is_finite()) {
+            return Err(GeometryError("step is not finite"));
+        }
+        Ok(x)
     }
 
-    /// Natural gradient descent.
+    /// `steps` fixed-size natural gradient steps; returns every point visited.
+    /// The objective is only checked to be finite at each point: no convergence
+    /// is tested or implied.
     pub fn natural_gradient_descent(
         &self,
         start: &[f64],
@@ -1080,25 +1048,33 @@ impl NaturalGradient {
         metric: &dyn Fn(&[f64]) -> DenseMatrix,
         lr: f64,
         steps: usize,
-    ) -> Vec<Vec<f64>> {
-        let mut path = Vec::with_capacity(steps + 1);
+    ) -> Result<Vec<Vec<f64>>, GeometryError> {
+        if steps > MAX_STEPS || !lr.is_finite() {
+            return Err(GeometryError("bad learning rate or too many steps"));
+        }
+        let finite = |t: &[f64]| {
+            if t.iter().all(|v| v.is_finite()) && objective(t).is_finite() {
+                Ok(())
+            } else {
+                Err(GeometryError("point or objective is not finite"))
+            }
+        };
         let mut theta = start.to_vec();
-        path.push(theta.clone());
-
+        finite(&theta)?;
+        let mut path = vec![theta.clone()];
         for _ in 0..steps {
             let g = grad(&theta);
-            let m = metric(&theta);
-            let nat_grad = self.compute(&m, &g);
-            for i in 0..theta.len() {
-                theta[i] -= lr * nat_grad[i];
+            if g.len() != theta.len() {
+                return Err(GeometryError("gradient has the wrong length"));
             }
+            let step = self.compute(&metric(&theta), &g)?;
+            for (t, d) in theta.iter_mut().zip(step) {
+                *t -= lr * d;
+            }
+            finite(&theta)?;
             path.push(theta.clone());
         }
-
-        // Suppress unused variable warning
-        let _ = objective;
-
-        path
+        Ok(path)
     }
 }
 
@@ -1138,15 +1114,6 @@ impl AmariDuality {
     pub fn e_connection(&self) -> DenseMatrix {
         // In natural coordinates, the e-connection vanishes
         DenseMatrix::zeros(self.eta.len(), self.eta.len())
-    }
-
-    /// Mixture connection (α = −1, m-connection).
-    /// In expectation parameters, the m-connection is flat.
-    /// Here we return it in natural coordinates.
-    pub fn m_connection(&self) -> DenseMatrix {
-        // The m-connection Christoffel symbols in natural coords involve 3rd derivatives of A(η)
-        // For simplicity, return the metric scaled by 1 (approximate)
-        self.metric.clone()
     }
 
     /// Dual parameters: θ* = ∇A(η) (expectation parameters).
@@ -1621,19 +1588,11 @@ mod tests {
     fn test_christoffel_symbols_normal() {
         let n = NormalDistribution::new(0.0, 1.0);
         let sm = StatisticalManifold::from_normal(&n);
-        let gamma = sm.christoffel_symbols();
-        // For σ=1:
-        // Γ²₂₂ = ½ g^22 ∂g22/∂σ = ½ · (σ²/2) · (−4/σ³) = −1/σ = −1
-        // Γ¹₁₂ = Γ¹₂₁ = ½ g^11 ∂g11/∂σ = ½ · σ² · (−2/σ³) = −1/σ = −1
-        // But wait, let me check:
-        // Γ²₂₂ = ½ g^22 · 2·∂g22/∂σ (since i=j=2) = g^22 · ∂g22/∂σ ... no
-        // Actually: Γ²₂₂ = ½ Σ_l g^2l (∂₂g₂l + ∂₂g₂l − ∂lg₂₂)
-        //             = ½ g^22 · (2∂₂g₂₂ − ∂₂g₂₂) = ½ g^22 · ∂₂g₂₂
-        // = ½ · (σ²/2) · (−4/σ³) = −σ²·4/(4σ³) = −1/σ
-        assert!(approx_eq(gamma[1][1][1], -1.0, TOL), "Γ²₂₂ should be -1 for σ=1");
-
-        // Γ¹₁₂ = ½ g^11 ∂σ g11 = ½ · σ² · (−2/σ³) = −1/σ = −1
-        assert!(approx_eq(gamma[0][0][1], -1.0, TOL), "Γ¹₁₂ should be -1 for σ=1");
+        let gamma = sm.christoffel_symbols().unwrap();
+        // At σ=1: Γσσσ = -1/σ, Γμμσ = -1/σ, Γσμμ = 1/(2σ).
+        assert!(approx_eq(gamma[1][1][1], -1.0, TOL));
+        assert!(approx_eq(gamma[0][1][0], -1.0, TOL));
+        assert!(approx_eq(gamma[0][0][1], 0.5, TOL));
     }
 
     #[test]
@@ -1646,7 +1605,7 @@ mod tests {
         let sm = StatisticalManifold::from_normal(&n);
         let start = vec![0.0, 1.0];
         let velocity = vec![0.1, 0.0]; // Small velocity in μ direction
-        let path = sm.geodesic(&start, &velocity, 10);
+        let path = sm.geodesic(&start, &velocity, 10).unwrap();
         // μ should increase monotonically
         for i in 1..path.len() {
             assert!(path[i][0] >= path[i-1][0] - 1e-6, "μ should increase: {} -> {}", path[i-1][0], path[i][0]);
@@ -1662,7 +1621,7 @@ mod tests {
         let sm = StatisticalManifold::from_normal(&n);
         let point = vec![0.0, 1.0];
         let tangent = vec![0.5, 0.0];
-        let result = sm.exponential_map(&point, &tangent, 20);
+        let result = sm.exponential_map(&point, &tangent, 20).unwrap();
         // Should move μ in the direction of tangent
         assert!(result[0] > 0.0, "exp map should move μ forward");
     }
@@ -1673,7 +1632,7 @@ mod tests {
         let sm = StatisticalManifold::from_normal(&n);
         let curve = vec![vec![0.0, 1.0], vec![0.5, 1.0], vec![1.0, 1.0]];
         let v = vec![1.0, 0.0];
-        let transported = sm.parallel_transport(&v, &curve);
+        let transported = sm.parallel_transport(&v, &curve).unwrap();
         assert_eq!(transported.len(), 3);
     }
 
@@ -1684,7 +1643,7 @@ mod tests {
         let ng = NaturalGradient::new();
         let g = DenseMatrix::diagonal(&[1.0, 2.0]);
         let euclidean_grad = vec![3.0, 4.0];
-        let nat = ng.compute(&g, &euclidean_grad);
+        let nat = ng.compute(&g, &euclidean_grad).unwrap();
         assert!(approx_eq(nat[0], 3.0, TOL));
         assert!(approx_eq(nat[1], 2.0, TOL));
     }
@@ -1700,7 +1659,7 @@ mod tests {
             let sigma = theta[1].max(0.1);
             DenseMatrix::diagonal(&[1.0 / (sigma * sigma), 2.0 / (sigma * sigma)])
         };
-        let path = ng.natural_gradient_descent(&start, &objective, &grad, &metric, 0.1, 50);
+        let path = ng.natural_gradient_descent(&start, &objective, &grad, &metric, 0.1, 50).unwrap();
         let final_theta = path.last().unwrap();
         // Should move toward μ=0, σ=1
         assert!(final_theta[0].abs() < 1.0, "μ should decrease, got {}", final_theta[0]);
@@ -1713,7 +1672,7 @@ mod tests {
         // Anisotropic metric: direction 1 has much higher curvature
         let metric = DenseMatrix::diagonal(&[100.0, 1.0]);
         let euc_grad = vec![1.0, 1.0];
-        let nat_grad = ng.compute(&metric, &euc_grad);
+        let nat_grad = ng.compute(&metric, &euc_grad).unwrap();
         // Natural gradient should scale down the high-curvature direction
         assert!(nat_grad[0].abs() < euc_grad[0].abs(), "Natural gradient should reduce high-curvature direction");
         assert!(approx_eq(nat_grad[0], 0.01, TOL));
@@ -1890,7 +1849,7 @@ mod tests {
         // Fisher metric for Normal(0, σ=0.5): g = diag(4, 8)
         let g = DenseMatrix::diagonal(&[4.0, 8.0]);
         let euc = vec![1.0, 1.0];
-        let nat = ng.compute(&g, &euc);
+        let nat = ng.compute(&g, &euc).unwrap();
         // G⁻¹∇f = diag(1/4, 1/8) · [1, 1] = [0.25, 0.125]
         assert!(approx_eq(nat[0], 0.25, TOL));
         assert!(approx_eq(nat[1], 0.125, TOL));
@@ -1958,8 +1917,8 @@ mod tests {
             let v2 = v.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let u1 = ((v >> 33) as f64) / (1u64 << 31) as f64;
             let u2 = ((v2 >> 33) as f64) / (1u64 << 31) as f64;
-            let u1 = u1.abs().max(1e-10).min(1.0 - 1e-10);
-            let u2 = u2.abs().max(1e-10).min(1.0 - 1e-10);
+            let u1 = u1.abs().clamp(1e-10, 1.0 - 1e-10);
+            let u2 = u2.abs().clamp(1e-10, 1.0 - 1e-10);
             (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos()
         }).collect();
         let emp = fi.metric(&n, &samples);
@@ -1969,21 +1928,12 @@ mod tests {
     }
 
     #[test]
-    fn test_amari_m_connection() {
-        let b = BernoulliDistribution::new(0.5);
-        let ad = AmariDuality::from_exponential_family(&b);
-        let m_conn = ad.m_connection();
-        assert_eq!(m_conn.rows, 1);
-        assert_eq!(m_conn.cols, 1);
-    }
-
-    #[test]
     fn test_geodesic_length_positive() {
         let n = NormalDistribution::new(0.0, 1.0);
         let sm = StatisticalManifold::from_normal(&n);
         let start = vec![0.0, 1.0];
         let velocity = vec![1.0, 0.5];
-        let path = sm.geodesic(&start, &velocity, 20);
+        let path = sm.geodesic(&start, &velocity, 20).unwrap();
         assert!(path.len() == 21);
         // Path should move away from start
         let final_point = path.last().unwrap();
