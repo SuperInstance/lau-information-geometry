@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+Hardening release: version 0.2.0->0.2.1; README install snippet added; README related-crates cross-links; CI: fmt + clippy --all-targets + timeout/concurrency caps.
+
 ## 0.2.0
 
 - Christoffel symbols, geodesics and parallel transport of the normal family were wrong. Geodesics now use the closed form, transport is exact along a polyline.

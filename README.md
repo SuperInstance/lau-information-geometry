@@ -6,6 +6,13 @@ Fisher information, natural gradient and a few exponential families; the curved-
 
 [![license](https://img.shields.io/badge/license-MIT-blue)]()
 
+## Install
+
+```toml
+[dependencies]
+lau-information-geometry = "0.2.1"
+```
+
 ## What This Does
 
 This crate covers a small part of **information geometry**: the Fisher metric, its geodesics for the normal family, natural gradient steps and exponential family duality.
@@ -336,6 +343,11 @@ The tests compare the connection with finite differences of the metric, and the 
 ```bash
 cargo test
 ```
+
+## Related crates
+
+- [lau-free-probability-agents](https://crates.io/crates/lau-free-probability-agents) — Voiculescu's free probability theory applied to agent systems — free convolution, semicircle law, Marchenko-Pastur law, R-transform, S-transform, free cumulants, free entropy, and asymptotic freeness for fleet belief matrices
+- [lau-harmonic-analysis](https://crates.io/crates/lau-harmonic-analysis) — Discrete signal processing: DFT/FFT, Fourier series, windows, Haar wavelet, periodograms, numerical Laplace and Z transforms
 
 ## License
 
