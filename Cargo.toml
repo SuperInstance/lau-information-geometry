@@ -4,6 +4,11 @@ version = "0.2.0"
 exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/", ".github/"]
 edition = "2021"
 description = "Fisher information, natural gradient and exponential families; geodesics and Fisher-Rao distance for the 1-D normal family only"
+homepage = "https://crates.io/crates/lau-information-geometry"
+documentation = "https://docs.rs/lau-information-geometry"
+readme = "README.md"
+keywords = ["information-geometry", "fisher-information", "natural-gradient", "exponential-family", "statistics"]
+categories = ["mathematics", "science"]
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-information-geometry"
 
