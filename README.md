@@ -10,7 +10,7 @@ Fisher information, natural gradient and a few exponential families; the curved-
 
 ```toml
 [dependencies]
-lau-information-geometry = "0.2.1"
+lau-information-geometry = "0.2.2"
 ```
 
 ## What This Does
@@ -48,12 +48,6 @@ The test suite checks, on particular examples (not proofs):
 - Cholesky decomposition: LLᵀ = A for all PD matrices
 - The normal geodesics have the length that the Fisher-Rao distance gives
 
-## Install
-
-```bash
-cargo add lau-information-geometry
-```
-
 ## Quick Start
 
 ```rust
@@ -69,11 +63,12 @@ let fi = FisherInformation::new();
 let p = NormalDistribution::new(0.0, 1.0);
 let q = NormalDistribution::new(2.0, 3.0);
 let dist = fi.fisher_rao_distance(&p, &q);
+assert!((dist - 1.862460).abs() < 1e-6); // worked example below
 let dist_known_sigma = fi.fisher_rao_distance_known_sigma(0.0, 3.0, 1.0);
 
 // KL divergence (closed form for normals)
 let kl = fi.kl_divergence_normal(&p, &q);
-assert!(kl >= 0.0); // Gibbs inequality
+assert!((kl - 0.876390).abs() < 1e-6); // Gibbs inequality, with the number
 
 // Natural gradient descent
 let ng = NaturalGradient::new();
@@ -264,7 +259,7 @@ DenseMatrix                      ← linear algebra backbone
 The Normal distribution N(μ, σ²) with parameters θ = (μ, σ) has:
 
 - **Fisher metric**: g = diag(1/σ², 2/σ²) — diagonal because μ and σ are orthogonal parameters
-- **Christoffel symbols**: the non-zero entries are Γμμσ = Γσσσ = −1/σ and Γσμμ = 1/(2σ)
+- **Christoffel symbols**: with coordinates (μ, σ) indexed (0, 1) and the returned array indexed `gamma[k][i][j]` for Γᵏᵢⱼ, the non-zero entries are Γ⁰₀₁ = Γ⁰₁₀ = Γ¹₁₁ = −1/σ and Γ¹₀₀ = 1/(2σ). `christoffel_symbols` accepts only a metric of the normal form diag(1/σ², 2/σ²) and errors otherwise
 - **Geodesics**: half ellipses (or vertical lines), the closed-form solutions of d²θᵏ/dt² + Γᵢⱼᵏ (dθⁱ/dt)(dθʲ/dt) = 0
 - **Fisher-Rao distance**: d(p, q) = √2 · acosh(1 + ((μ₁−μ₂)²/2 + (σ₁−σ₂)²)/(2σ₁σ₂))
 
@@ -329,7 +324,7 @@ $$\frac{dv^k}{dt} + \sum_{i,j} \Gamma_{ij}^k v^i \frac{d\theta^j}{dt} = 0$$
 | 2 | Cramér-Rao bound | Sample mean X̄ achieves the CRLB for Normal |
 | 3 | KL divergence formula | Closed form for Normal pairs |
 | 4 | Fisher-Rao known σ | d = \|μ₁ − μ₂\| / σ |
-| 5 | Hessian = metric | ∇²A(η) = G for all exponential families (PD check) |
+| 5 | Hessian positive definite | `verify_hessian_metric` checks ∇²A(η) is PD; it does not compare ∇²A against an independently computed G |
 | 6 | Natural gradient efficiency | NGD beats plain gradient descent on one example |
 | 7 | Cholesky decomposition | LLᵀ = A verified for multiple PD matrices |
 | 8 | KL non-negativity | Gibbs inequality verified for multiple distribution pairs |
@@ -343,6 +338,86 @@ The tests compare the connection with finite differences of the metric, and the 
 ```bash
 cargo test
 ```
+
+## Worked example, with numbers
+
+For p = N(0, 1) and q = N(2, 3), asserted in the Quick Start doctest:
+
+- Fisher metric at p: diag(1, 2).
+- KL(p‖q) = ln 3 + (1 + 4)/18 − ½ ≈ 0.876390. KL is not symmetric:
+  KL(q‖p) = −ln 3 + (9 + 4)/2 − ½ ≈ 4.901388.
+- Fisher–Rao distance d(p, q) ≈ 1.862460. The code computes
+  `2√2 · asinh(√((Δμ²/2 + Δσ²)/(4σ₁σ₂)))`, which is algebraically the
+  `√2 · acosh(1 + ((Δμ²/2 + Δσ²)/(2σ₁σ₂)))` form quoted above
+  (via acosh(1 + 2x²) = 2 asinh x). With μ fixed and σ: 1 → 3 the
+  distance is √2 ln 3 ≈ 1.553672; with σ known and fixed at 1,
+  μ: 0 → 3 gives d = 3 exactly — the known-σ shortcut is a different
+  (one-dimensional) manifold, not an approximation of the full distance.
+
+## Limitations
+
+- Curved geometry (connection, geodesics, exponential map, parallel
+  transport, Fisher–Rao) is the one-dimensional normal family only.
+  `StatisticalManifold::new` with any other metric constructs, but the
+  geometric methods error with `GeometryError`.
+- Invalid normals (σ ≤ 0 or non-finite, non-finite μ) yield `NaN` from
+  `kl_divergence_normal` and the Fisher–Rao functions, not an error.
+  Constructors do not validate: `NormalDistribution::new(0.0, -1.0)`
+  builds, and only the functions named here refuse it.
+- `DenseMatrix` is a small dense helper, not a linear-algebra library:
+  mismatched shapes give `NaN`/`None` where documented in the API table,
+  `from_vec` with the wrong length and out-of-range `get`/`set` panic,
+  and `determinant`/`inverse` are O(n³) schoolbook elimination with no
+  pivoting guarantees beyond the implementation.
+- Empirical metric/KL from samples are Monte-Carlo estimates over the
+  samples supplied; their accuracy is the caller's sampling problem.
+- Natural gradient descent is fixed-step with a caller-supplied metric
+  closure; there is no line search, convergence test, or constraint
+  handling (the Quick Start clamps σ inside the closure by hand).
+- `verify_hessian_metric` checks positive-definiteness only (see the
+  statements table). The identity ∇²A(η) = G is theory, not a checked
+  equality in this crate.
+
+## Not this? Look next
+
+- Need multivariate normals, mixtures, or a general Riemannian toolkit?
+  This crate's geometry stops at N(μ, σ²); use a statistics/linear-algebra
+  crate with multivariate support.
+- Need optimisation rather than geometry? `NaturalGradient` is one
+  preconditioned fixed-step loop; a general optimiser crate will serve
+  better unless the Fisher metric is the point.
+- Need the agent-facing variant of this material? See
+  [lau-information-geometry-agents](https://crates.io/crates/lau-information-geometry-agents).
+
+## Goes with
+
+Recipe: samples or a fitted `NormalDistribution` → `FisherInformation`
+(metric, KL, Fisher–Rao as `f64`s) → `NaturalGradient::compute` with that
+metric for a preconditioned step, or `StatisticalManifold::geodesic` for
+an interpolation path (`Vec<Vec<f64>>` of (μ, σ) points). Exponential
+families hand off through `AmariDuality::dual_parameters` (η in,
+E[T(x)] out). All public types are `serde`-serializable.
+
+## Help improve / expand
+
+- Make `verify_hessian_metric` actually compare ∇²A(η) against the
+  empirical Fisher metric for each family, with a stated tolerance; done
+  when a deliberately wrong Hessian fails the check in a test.
+- Validate σ at construction (fallible constructor) or document every
+  `NaN`-returning function in its rustdoc; pin `new(0.0, -1.0)` behaviour
+  in a test either way.
+- Add the Bernoulli manifold's Fisher–Rao distance (closed form) as a
+  second curved family, with the geodesic-length identity as its test.
+
+## References
+
+- Amari, S., *Information Geometry and Its Applications*, Springer, 2016.
+- Amari, S. & Nagaoka, H., *Methods of Information Geometry*, AMS, 2000.
+- Costa, S. I. R., Santos, S. A. & Strapasson, J. E., "Fisher information
+  distance: a geometrical reading", *Discrete Applied Mathematics* 197,
+  2015 — normal-family Fisher–Rao closed form.
+- Rao, C. R., "Information and the accuracy attainable in the estimation
+  of statistical parameters", *Bull. Calcutta Math. Soc.* 37, 1945.
 
 ## Related crates
 

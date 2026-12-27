@@ -1,6 +1,6 @@
 [package]
 name = "lau-information-geometry"
-version = "0.2.1"
+version = "0.2.2"
 exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/", ".github/"]
 edition = "2021"
 description = "Fisher information, natural gradient and exponential families; geodesics and Fisher-Rao distance for the 1-D normal family only"

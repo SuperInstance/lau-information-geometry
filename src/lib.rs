@@ -5,6 +5,11 @@
 //! A statistical manifold M is a Riemannian manifold where each point is a probability distribution.
 //! The Fisher information metric gᵢⱼ(θ) = E[∂ᵢ log p(x|θ) · ∂ⱼ log p(x|θ)] gives the natural geometry.
 
+/// Compiles the README example.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -409,7 +414,7 @@ impl NormalDistribution {
         DenseMatrix::diagonal(&[1.0 / s2, 2.0 / s2])
     }
 
-    /// Expected value E[X].
+    /// Expected value `E[X]`.
     pub fn mean(&self) -> f64 {
         self.mu
     }
